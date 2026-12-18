@@ -1,0 +1,200 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-surface: #F9F4E9;
+    --bg-parchment: #E8DBC7;
+    --text-primary: #1A1A1A;
+    --text-muted: #8B6B57;
+    --border-subtle: #D4B79F;
+    --color-crimson: #7A1E20;
+    --color-crimson-bright: #A8282B;
+    --color-burgundy: #4A1217;
+    --color-bone: #C9B6A4;
+    --color-blue-flame: #38BDF8;
+  }
+
+  .dark,
+  .skeleton-world {
+    --bg-surface: #0B0B0B;
+    --bg-parchment: #1A0F0F;
+    --text-primary: #E6E1D6;
+    --text-muted: #C9B6A4;
+    --border-subtle: #2B1113;
+    --color-crimson: #7A1E20;
+    --color-crimson-bright: #A8282B;
+    --color-burgundy: #4A1217;
+    --color-bone: #C9B6A4;
+    --color-blue-flame: #38BDF8;
+  }
+
+  html {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: "Space Grotesk", system-ui, sans-serif;
+    transition: background-color 600ms cubic-bezier(0.22, 1, 0.36, 1),
+                color 600ms cubic-bezier(0.22, 1, 0.36, 1);
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Lightweight procedural parchment grain & vignette overlays */
+.sakho-parchment-grain {
+  background-image:
+    radial-gradient(ellipse at 52% 46%, rgba(249, 244, 233, 0) 44%, rgba(212, 183, 159, 0.48) 100%),
+    radial-gradient(circle at 12% 18%, rgba(122, 30, 32, 0.05) 0%, transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(139, 107, 87, 0.14) 0%, transparent 48%);
+}
+
+.sakho-obsidian-mist {
+  background-image:
+    radial-gradient(ellipse at 50% 18%, rgba(122, 30, 32, 0.16) 0%, transparent 56%),
+    radial-gradient(circle at 80% 72%, rgba(43, 17, 19, 0.34) 0%, transparent 52%),
+    radial-gradient(circle at 18% 85%, rgba(11, 11, 11, 0.92) 0%, transparent 62%);
+}
+
+.sakho-paper-noise {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+}
+
+/* Art-directed editorial vertical labels & colossal ghost chapter numerals */
+.sakho-vertical-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  transform: rotate(180deg);
+}
+
+.sakho-chapter-numeral {
+  font-family: "Instrument Serif", "Cormorant Garamond", Georgia, serif;
+  line-height: 0.78;
+  letter-spacing: -0.04em;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Sculptural Gothic Plaque CTA */
+.sakho-gothic-cta {
+  position: relative;
+  background: linear-gradient(180deg, #8B2225 0%, #7A1E20 52%, #4A1217 100%);
+  color: #F9F4E9;
+  border: 1px solid rgba(212, 183, 159, 0.65);
+  box-shadow:
+    0 12px 32px rgba(43, 17, 19, 0.32),
+    inset 0 1px 0 rgba(249, 244, 233, 0.3),
+    inset 0 -2px 6px rgba(11, 11, 11, 0.45);
+}
+
+.sakho-gothic-cta:hover {
+  background: linear-gradient(180deg, #9C2629 0%, #872023 55%, #5B1419 100%);
+  box-shadow:
+    0 16px 38px rgba(122, 30, 32, 0.42),
+    0 0 24px rgba(122, 30, 32, 0.32),
+    inset 0 1px 0 rgba(249, 244, 233, 0.45);
+}
+
+/* Keyframes */
+@keyframes worldPulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes sakhoPetalDrift {
+  0% {
+    transform: translate3d(0, -5vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(42px, 108vh, 0) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+.sakho-petal {
+  animation-name: sakhoPetalDrift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes blueFlameFlicker {
+  0%, 100% {
+    opacity: 0.68;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+.sakho-blue-flame {
+  animation: blueFlameFlicker 3.2s ease-in-out infinite;
+}
+
+@keyframes stringResonate {
+  0% {
+    transform: translate3d(0, -2.5px, 0);
+  }
+  25% {
+    transform: translate3d(0, 2px, 0);
+  }
+  50% {
+    transform: translate3d(0, -1.4px, 0);
+  }
+  75% {
+    transform: translate3d(0, 0.9px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sakho-string-plucked {
+  animation: stringResonate 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Accessible reduced-motion rules */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .sakho-petal,
+  .sakho-blue-flame,
+  .sakho-string-plucked {
+    display: none;
+  }
+}
