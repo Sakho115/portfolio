@@ -47,6 +47,7 @@ function sakhoSeoBuildPlugin(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  base: '/',
   plugins: [react(), glsl({ compress: true }), sakhoSeoBuildPlugin()],
   resolve: {
     alias: {

@@ -4,6 +4,7 @@ import {
   Minimize2,
   Pause,
   Play,
+  RotateCcw,
   RotateCw,
   Volume2,
   VolumeX,
@@ -35,8 +36,10 @@ type LockableOrientation = ScreenOrientation & {
  * IntroVideo — Edge-to-Edge Fullscreen Cinema Sequence (Stage 4)
  * - Uses shared VideoController with accessible auto-hiding gothic transport controls
  *   (Play/Pause, Mute, Seek Progress, Fullscreen, Skip).
- * - Supports browser Fullscreen API + ScreenOrientation landscape lock with graceful fallback
- *   & rotate-device guidance when OS/browser restricts orientation locking.
+ * - Automatically transforms into full-viewport Landscape Theater Mode on portrait mobile/touch
+ *   devices (90deg rotated 100dvh x 100vw stage) AND attempts native Fullscreen +
+ *   ScreenOrientation landscape lock on supported devices, seamlessly flattening when the device
+ *   physically rotates to landscape.
  */
 export const IntroVideo: React.FC<IntroVideoProps> = ({
   onComplete,
@@ -44,8 +47,10 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
   autoStart = true,
 }) => {
   const containerRef = useRef<HTMLElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const completedRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
+  const isScrubbingRef = useRef(false);
 
   const { isMobile, isTablet, isTouchDevice } = useResponsive();
   const isTouchEnvironment = isMobile || isTablet || isTouchDevice;
@@ -55,8 +60,10 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
+  const [portraitOverride, setPortraitOverride] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
-  const [orientationNotice, setOrientationNotice] = useState<string | null>(null);
+
+  const autoLandscapeRotated = isTouchEnvironment && isPortrait && !portraitOverride;
 
   const finishOnce = useCallback(() => {
     if (completedRef.current) return;
@@ -103,7 +110,11 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     if (typeof window === 'undefined') return;
 
     const syncOrientation = () => {
-      setIsPortrait(window.innerHeight > window.innerWidth);
+      const nextPortrait = window.innerHeight > window.innerWidth;
+      setIsPortrait(nextPortrait);
+      if (!nextPortrait) {
+        setPortraitOverride(false);
+      }
     };
 
     const syncFullscreen = () => {
@@ -137,6 +148,18 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
       }
     };
   }, []);
+
+  // Best-effort OS landscape lock when entering IntroVideo if browser allows it
+  useEffect(() => {
+    if (!isTouchEnvironment) return;
+    const orientation = screen.orientation as LockableOrientation | undefined;
+    if (orientation?.lock) {
+      orientation.lock('landscape').catch(() => {
+        // Browsers normally restrict lock() outside fullscreen gestures;
+        // CSS autoLandscapeRotated handles landscape layout automatically.
+      });
+    }
+  }, [isTouchEnvironment]);
 
   // Auto-hide controls gently during active playback while keeping paused/blocked states interactive
   const revealControls = useCallback(() => {
@@ -193,6 +216,7 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     const orientation = screen.orientation as LockableOrientation | undefined;
 
     if (!container) return;
+    setPortraitOverride(false);
 
     try {
       if (container.requestFullscreen) {
@@ -204,26 +228,15 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
       }
 
       if (isTouchEnvironment && orientation?.lock) {
-        try {
-          await orientation.lock('landscape');
-          setOrientationNotice(null);
-        } catch {
-          setOrientationNotice('Rotate device sideways for full landscape framing.');
-        }
-      } else if (isTouchEnvironment && window.innerHeight > window.innerWidth) {
-        setOrientationNotice('Rotate device sideways for full landscape framing.');
+        await orientation.lock('landscape').catch(() => {});
       }
     } catch {
       if (video?.webkitEnterFullscreen) {
         try {
           video.webkitEnterFullscreen();
-          return;
         } catch {
-          // Fall through to graceful inline notice
+          // CSS auto-landscape stage remains active
         }
-      }
-      if (isTouchEnvironment) {
-        setOrientationNotice('Rotate device horizontally for wide cinema aspect.');
       }
     }
 
@@ -256,17 +269,33 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
 
   const handleManualStart = useCallback(() => {
     setAutoplayBlocked(false);
+    setPortraitOverride(false);
     void play();
     if (isTouchEnvironment && window.innerHeight > window.innerWidth) {
       void enterFullscreenLandscape();
     }
   }, [play, isTouchEnvironment, enterFullscreenLandscape]);
 
+  // Scrub logic aware of 90-degree clockwise CSS landscape rotation
+  const seekFromClientCoords = useCallback(
+    (clientX: number, clientY: number) => {
+      const track = trackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      const rawRatio = autoLandscapeRotated
+        ? (clientY - rect.top) / Math.max(rect.height, 1)
+        : (clientX - rect.left) / Math.max(rect.width, 1);
+      const clamped = Math.max(0, Math.min(1, rawRatio));
+      seek(clamped * Math.max(duration, 1));
+    },
+    [autoLandscapeRotated, duration, seek]
+  );
+
   // Keyboard shortcuts: Space/K (play/pause), M (mute), F (fullscreen), S/Escape (skip)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isFullscreen) return; // Let browser exit fullscreen first
+        if (isFullscreen) return;
         e.preventDefault();
         handleSkipSafe();
         return;
@@ -303,8 +332,7 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
     revealControls,
   ]);
 
-  // Keep true 16:9 frame un-stretched & un-cropped inside mobile portrait / fullscreen
-  const preserveAspectContain = (isTouchEnvironment && isPortrait) || (isFullscreen && isPortrait);
+  const progressPct = Math.round(progress * 1000) / 10;
 
   return (
     <section
@@ -312,204 +340,254 @@ export const IntroVideo: React.FC<IntroVideoProps> = ({
       aria-label="SAKHO115 Cinematic Intro Sequence"
       onMouseMove={revealControls}
       onTouchStart={revealControls}
-      onClick={() => {
-        revealControls();
-      }}
-      className="fixed inset-0 w-full h-[100dvh] bg-[#050506] overflow-hidden select-none z-50 flex items-center justify-center"
+      onClick={revealControls}
+      className="fixed inset-0 w-full h-[100dvh] bg-[#050506] overflow-hidden select-none z-50"
     >
-      {!hasError ? (
-        <video
-          ref={videoRef}
-          autoPlay={autoStart}
-          muted={isMuted}
-          playsInline
-          controls={false}
-          disablePictureInPicture
-          preload="metadata"
-          poster={PART1_ASSETS.introVideo.poster}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (autoplayBlocked) {
-              handleManualStart();
-            } else {
-              togglePlay();
-              revealControls();
-            }
-          }}
-          className={`w-full h-full ${
-            preserveAspectContain ? 'object-contain' : 'object-cover'
-          } object-center transition-all duration-300`}
-        >
-          <source src={PART1_ASSETS.introVideo.fallbackH264Src} type="video/mp4" />
-          <source src={PART1_ASSETS.introVideo.primarySrc} type="video/mp4" />
-        </video>
-      ) : (
-        <div className="relative w-full h-full overflow-hidden flex items-center justify-center">
-          <img
-            src={PART1_ASSETS.introVideo.poster}
-            alt="SAKHO115 Atmospheric Sequence"
-            className="w-full h-full object-contain sm:object-cover scale-105"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/50"
-          />
-          <div className="relative z-20 text-center space-y-4 px-6">
-            <p className="font-mono text-[11px] tracking-[0.26em] uppercase text-brand-crimson-bright">
-              Cinema Stream Fallback
-            </p>
-            <p className="font-editorial text-2xl sm:text-3xl text-skeleton-ash">
-              Proceed directly into Dual Worlds
-            </p>
+      {/* Theater Stage Wrapper — auto-rotates 90deg to full landscape on portrait mobile */}
+      <div
+        style={
+          autoLandscapeRotated
+            ? {
+                width: '100dvh',
+                height: '100vw',
+                transform: 'translate(-50%, -50%) rotate(90deg)',
+              }
+            : undefined
+        }
+        className={
+          autoLandscapeRotated
+            ? 'absolute top-1/2 left-1/2 origin-center flex items-center justify-center bg-[#050506] overflow-hidden'
+            : 'relative w-full h-full flex items-center justify-center bg-[#050506] overflow-hidden'
+        }
+      >
+        {!hasError ? (
+          <video
+            ref={videoRef}
+            autoPlay={autoStart}
+            muted={isMuted}
+            playsInline
+            controls={false}
+            disablePictureInPicture
+            preload="metadata"
+            poster={PART1_ASSETS.introVideo.poster}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (autoplayBlocked) {
+                handleManualStart();
+              } else {
+                togglePlay();
+                revealControls();
+              }
+            }}
+            className={`w-full h-full ${
+              autoLandscapeRotated || (isTouchEnvironment && isPortrait)
+                ? 'object-contain'
+                : 'object-cover'
+            } object-center transition-all duration-300`}
+          >
+            <source src={PART1_ASSETS.introVideo.fallbackH264Src} type="video/mp4" />
+            <source src={PART1_ASSETS.introVideo.primarySrc} type="video/mp4" />
+          </video>
+        ) : (
+          <div className="relative w-full h-full overflow-hidden flex items-center justify-center">
+            <img
+              src={PART1_ASSETS.introVideo.poster}
+              alt="SAKHO115 Atmospheric Sequence"
+              className="w-full h-full object-contain sm:object-cover scale-105"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/50"
+            />
+            <div className="relative z-20 text-center space-y-4 px-6">
+              <p className="font-mono text-[11px] tracking-[0.26em] uppercase text-brand-crimson-bright">
+                Cinema Stream Fallback
+              </p>
+              <p className="font-editorial text-2xl sm:text-3xl text-skeleton-ash">
+                Proceed directly into Dual Worlds
+              </p>
+              <button
+                type="button"
+                onClick={finishOnce}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-brand-crimson text-human-bone-white text-xs font-ui tracking-[0.22em] uppercase hover:bg-brand-crimson-bright transition-colors"
+              >
+                Continue to World Selection &rarr;
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Explicit Play Prompt Only When Browser Autoplay Policy Blocks Automatic Start */}
+        {autoplayBlocked && !hasError && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/55 backdrop-blur-[2px] px-4 text-center space-y-3">
             <button
               type="button"
-              onClick={finishOnce}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-brand-crimson text-human-bone-white text-xs font-ui tracking-[0.22em] uppercase hover:bg-brand-crimson-bright transition-colors"
+              onClick={handleManualStart}
+              className="inline-flex items-center gap-3 px-7 py-3.5 rounded-full border border-human-sand/60 bg-brand-crimson text-human-bone-white text-xs font-ui tracking-[0.24em] uppercase shadow-[0_12px_36px_rgba(0,0,0,0.65)] hover:bg-brand-crimson-bright transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              Continue to World Selection &rarr;
+              <Play size={14} />
+              <span>
+                {isTouchEnvironment ? 'Watch Fullscreen Intro' : 'Begin Cinema Sequence'}
+              </span>
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Explicit Play Prompt Only When Browser Autoplay Policy Blocks Automatic Start */}
-      {autoplayBlocked && !hasError && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/55 backdrop-blur-[2px] px-4 text-center space-y-4">
-          <button
-            type="button"
-            onClick={handleManualStart}
-            className="inline-flex items-center gap-3 px-7 py-3.5 rounded-full border border-human-sand/60 bg-brand-crimson text-human-bone-white text-xs font-ui tracking-[0.24em] uppercase shadow-[0_12px_36px_rgba(0,0,0,0.65)] hover:bg-brand-crimson-bright transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          >
-            <Play size={14} />
-            <span>
-              {isTouchEnvironment && isPortrait
-                ? 'Watch Fullscreen Intro'
-                : 'Begin Cinema Sequence'}
-            </span>
-          </button>
+        {/* Accessible Subtle Auto-Hiding Gothic Transport Controls */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute bottom-0 inset-x-0 z-30 px-4 sm:px-8 pb-4 sm:pb-5 pt-8 bg-gradient-to-t from-black/85 via-black/45 to-transparent transition-opacity duration-300 ${
+            controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          <div className="max-w-5xl mx-auto space-y-2.5">
+            {/* Orientation-Aware Interactive Scrub Track */}
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-[10px] tabular-nums text-skeleton-bone/80 min-w-[38px]">
+                {formatVideoTime(currentTime)}
+              </span>
 
-          {isTouchEnvironment && isPortrait && (
-            <p className="font-mono text-[10px] tracking-[0.18em] uppercase text-skeleton-bone/80 max-w-xs">
-              Locks to widescreen fullscreen where supported
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Portrait Mobile Orientation Notice (Non-Intrusive, Dismissible) */}
-      {isTouchEnvironment && isPortrait && !hasError && controlsVisible && (
-        <div className="absolute top-5 left-4 right-4 z-30 flex items-center justify-center pointer-events-none">
-          <div className="pointer-events-auto inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full border border-skeleton-blood bg-black/80 backdrop-blur-sm text-[10px] font-mono tracking-[0.16em] uppercase text-skeleton-bone">
-            <RotateCw size={12} className="text-brand-crimson-bright shrink-0" />
-            <span>
-              {orientationNotice ?? 'Rotate device or tap Fullscreen for landscape'}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Accessible Subtle Auto-Hiding Gothic Transport Controls */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className={`fixed bottom-0 inset-x-0 z-30 px-4 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent transition-opacity duration-300 ${
-          controlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
-      >
-        <div className="max-w-5xl mx-auto space-y-2.5">
-          {/* Interactive Progress Scrub Track */}
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-[10px] tabular-nums text-skeleton-bone/80 min-w-[38px]">
-              {formatVideoTime(currentTime)}
-            </span>
-
-            <input
-              type="range"
-              min={0}
-              max={Math.max(duration, 1)}
-              step={0.1}
-              value={currentTime}
-              onChange={(e) => seek(Number(e.target.value))}
-              aria-label="Seek intro video timeline"
-              className="w-full h-1.5 accent-[#A8282B] cursor-pointer bg-white/20 rounded-full"
-            />
-
-            <span className="font-mono text-[10px] tabular-nums text-skeleton-bone/65 min-w-[38px] text-right">
-              {formatVideoTime(duration)}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (autoplayBlocked) handleManualStart();
-                  else togglePlay();
+              <div
+                ref={trackRef}
+                role="slider"
+                tabIndex={0}
+                aria-label="Seek intro video timeline"
+                aria-valuemin={0}
+                aria-valuemax={Math.round(Math.max(duration, 1))}
+                aria-valuenow={Math.round(currentTime)}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  isScrubbingRef.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  seekFromClientCoords(e.clientX, e.clientY);
+                  revealControls();
                 }}
-                aria-label={isPlaying ? 'Pause intro video' : 'Play intro video'}
-                className="p-2 rounded-full border border-skeleton-blood bg-black/75 text-skeleton-ash hover:border-brand-crimson-bright hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
+                onPointerMove={(e) => {
+                  if (!isScrubbingRef.current) return;
+                  seekFromClientCoords(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (!isScrubbingRef.current) return;
+                  isScrubbingRef.current = false;
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    seek(currentTime + 5);
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    seek(currentTime - 5);
+                  }
+                }}
+                className="relative w-full py-2 cursor-pointer touch-none group focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-crimson-bright"
               >
-                {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-              </button>
+                <div className="h-1.5 w-full rounded-full bg-white/20 overflow-hidden">
+                  <div
+                    className="h-full bg-[#A8282B] transition-[width] duration-100"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-human-bone-white border border-brand-crimson shadow transition-transform group-hover:scale-125"
+                  style={{ left: `${progressPct}%` }}
+                />
+              </div>
 
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={isMuted ? 'Unmute intro audio' : 'Mute intro audio'}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-skeleton-blood bg-black/75 text-[10px] font-mono uppercase tracking-[0.16em] text-skeleton-bone hover:border-brand-crimson-bright hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
-              >
-                {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                <span className="hidden sm:inline">{isMuted ? 'Muted' : 'Sound'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen playback'}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-skeleton-blood bg-black/75 text-[10px] font-mono uppercase tracking-[0.16em] text-skeleton-bone hover:border-brand-crimson-bright hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
-              >
-                {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-                <span>
-                  {isFullscreen
-                    ? 'Exit'
-                    : isTouchEnvironment && isPortrait
-                    ? 'Landscape Fullscreen'
-                    : 'Fullscreen'}
-                </span>
-              </button>
-
-              {isLoading && !autoplayBlocked && (
-                <span className="font-mono text-[9.5px] uppercase tracking-[0.18em] text-skeleton-bone/60">
-                  Buffering&hellip;
-                </span>
-              )}
+              <span className="font-mono text-[10px] tabular-nums text-skeleton-bone/65 min-w-[38px] text-right">
+                {formatVideoTime(duration)}
+              </span>
             </div>
 
-            <button
-              type="button"
-              onClick={handleSkipSafe}
-              aria-label="Skip intro sequence and proceed to Choose Your World"
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-brand-crimson/70 bg-black/75 text-[10px] font-ui tracking-[0.22em] uppercase text-skeleton-ash hover:bg-brand-crimson hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
-            >
-              <span>Skip</span>
-              <span>&rsaquo;</span>
-            </button>
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (autoplayBlocked) handleManualStart();
+                    else togglePlay();
+                  }}
+                  aria-label={isPlaying ? 'Pause intro video' : 'Play intro video'}
+                  className="p-2 rounded-full border border-skeleton-blood bg-black/75 text-skeleton-ash hover:border-brand-crimson-bright hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
+                >
+                  {isPlaying ? <Pause size={14} /> : <Play size={14} />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={isMuted ? 'Unmute intro audio' : 'Mute intro audio'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-skeleton-blood bg-black/75 text-[10px] font-mono uppercase tracking-[0.16em] text-skeleton-bone hover:border-brand-crimson-bright hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
+                >
+                  {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                  <span className="hidden sm:inline">{isMuted ? 'Muted' : 'Sound'}</span>
+                </button>
+
+                {isTouchEnvironment && isPortrait && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPortraitOverride((prev) => !prev);
+                      revealControls();
+                    }}
+                    aria-label={
+                      portraitOverride ? 'Switch to automatic landscape mode' : 'Switch to portrait view'
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-skeleton-blood bg-black/75 text-[10px] font-mono uppercase tracking-[0.16em] text-skeleton-bone hover:border-brand-crimson-bright hover:text-white transition-colors"
+                  >
+                    {portraitOverride ? <RotateCw size={13} /> : <RotateCcw size={13} />}
+                    <span>{portraitOverride ? 'Landscape' : 'Portrait'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen playback'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-skeleton-blood bg-black/75 text-[10px] font-mono uppercase tracking-[0.16em] text-skeleton-bone hover:border-brand-crimson-bright hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
+                >
+                  {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                  <span className="hidden sm:inline">
+                    {isFullscreen ? 'Exit' : 'Fullscreen'}
+                  </span>
+                </button>
+
+                {isLoading && !autoplayBlocked && (
+                  <span className="font-mono text-[9.5px] uppercase tracking-[0.18em] text-skeleton-bone/60">
+                    Buffering&hellip;
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSkipSafe}
+                aria-label="Skip intro sequence and proceed to Choose Your World"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full border border-brand-crimson/70 bg-black/75 text-[10px] font-ui tracking-[0.22em] uppercase text-skeleton-ash hover:bg-brand-crimson hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-crimson"
+              >
+                <span>Skip</span>
+                <span>&rsaquo;</span>
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Subtle Progress Thin Line While Controls Auto-Hide */}
-      {!controlsVisible && (
-        <div
-          aria-hidden="true"
-          className="fixed bottom-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none z-20"
-        >
+        {/* Subtle Progress Thin Line While Controls Auto-Hide */}
+        {!controlsVisible && (
           <div
-            className="h-full bg-brand-crimson-bright transition-[width] duration-200"
-            style={{ width: `${Math.round(progress * 1000) / 10}%` }}
-          />
-        </div>
-      )}
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none z-20"
+          >
+            <div
+              className="h-full bg-brand-crimson-bright transition-[width] duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
+      </div>
     </section>
   );
 };

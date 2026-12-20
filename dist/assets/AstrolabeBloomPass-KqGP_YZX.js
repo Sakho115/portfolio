@@ -1,1 +1,0 @@
-import{j as o}from"./index-fMlhvnyD.js";import{E as m,a as t}from"./Bloom-BAITNYg5.js";import"./lucide-3mGMSRRn.js";import"./vendor-B3vSinCt.js";import"./react-three-fiber.esm-HLdHLtxG.js";const n=()=>o.jsx(m,{multisampling:0,children:o.jsx(t,{mipmapBlur:!0,luminanceThreshold:1,luminanceSmoothing:.25,intensity:.48})});export{n as AstrolabeBloomPass,n as default};
